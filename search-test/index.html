@@ -100,15 +100,29 @@ function editForm(it){
  }catch(e){show(e.message)}};
 }
 async function addLocForm(it){await loadLocations();
- $("#manage").innerHTML='<div class="item"><h3>إضافة موقع لصنف موجود</h3><div class="code">'+esc(it.item_code)+'</div><label>الموقع الجديد</label><select id="mLoc">'+locOptions()+'</select><button id="mSave" type="button">إضافة الموقع</button><button id="mCancel" class="sec" type="button">إلغاء</button></div>';
- $("#mCancel").onclick=closeManage;bindSecLoc();
+ var secs=[...new Set(allLocations.map(function(l){return l.row_name}))];
+ $("#manage").innerHTML='<div class="item"><h3>إضافة موقع جديد</h3><div class="code">'+esc(it.item_code)+'</div><p class="muted">ينشئ موقع تخزين جديدًا غير موجود، ويربطه بالصنف مع بقاء مواقعه السابقة كما هي.</p><label>القسم / الصف *</label><input id="nRow" list="rowList" placeholder="مثال: الصف التاسع"><datalist id="rowList">'+secs.map(function(x){return '<option value="'+esc(x)+'">'}).join("")+'</datalist><label>الستاند *</label><input id="nStand" placeholder="مثال: ستاند 1"><label>الرف *</label><input id="nShelf" placeholder="مثال: رف 1 (الأسفل)"><label>كود الموقع (اختياري)</label><input id="nCode" class="ltr"><label>ملاحظات (اختياري)</label><input id="nNotes"><button id="mSave" type="button">إنشاء الموقع وربط الصنف</button><button id="mCancel" class="sec" type="button">إلغاء</button></div>';
+ $("#mCancel").onclick=closeManage;
  $("#mSave").onclick=async function(){try{
-  var loc=$("#mLoc").value;if(!loc){show("اختر الموقع");return}
-  if((it.item_locations||[]).some(function(x){return x.location_id===loc})){show("الصنف موجود في هذا الموقع أصلًا");return}
-  if(!confirm("إضافة موقع جديد للصنف "+it.item_code+"؟"))return;
-  var out=await apiR("/rest/v1/item_locations",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({item_id:it.id,location_id:loc})});
-  if(!out.r.ok)throw new Error(out.r.status===409?"الصنف موجود في هذا الموقع أصلًا":((out.d&&out.d.message)||out.r.status));
-  closeManage();show("تمت إضافة الموقع",1);search();
+  var row=$("#nRow").value.trim(),stand=$("#nStand").value.trim(),shelf=$("#nShelf").value.trim(),code=$("#nCode").value.trim()||null,notes=$("#nNotes").value.trim()||null;
+  if(!row||!stand||!shelf){show("اكتب القسم والستاند والرف");return}
+  var norm=function(x){return String(x||"").trim().replace(/\s+/g," ").toLowerCase()};
+  if(allLocations.some(function(l){return norm(l.row_name)===norm(row)&&norm(l.stand_name)===norm(stand)&&norm(l.shelf_name)===norm(shelf)})){show("هذا الموقع مسجل بالفعل، لم يتم إنشاء موقع مكرر");return}
+  var chk=await apiR("/rest/v1/locations?select=id,row_name,stand_name,shelf_name&row_name=eq."+encodeURIComponent(row)+"&stand_name=eq."+encodeURIComponent(stand)+"&shelf_name=eq."+encodeURIComponent(shelf));
+  if(!chk.r.ok)throw new Error((chk.d&&chk.d.message)||"تعذر فحص تكرار الموقع");
+  if(chk.d&&chk.d.length){show("هذا الموقع مسجل بالفعل، لم يتم إنشاء موقع مكرر");return}
+  if(code){var chk2=await apiR("/rest/v1/locations?select=id&location_code=eq."+encodeURIComponent(code));if(chk2.d&&chk2.d.length){show("كود الموقع مسجل بالفعل، لم يتم الإنشاء");return}}
+  if(!confirm("إنشاء موقع جديد: "+row+" — "+stand+" — "+shelf+" وربطه بالصنف "+it.item_code+"؟"))return;
+  var out=await apiR("/rest/v1/locations",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({row_name:row,stand_name:stand,shelf_name:shelf,location_code:code,notes:notes})});
+  if(!out.r.ok)throw new Error(out.r.status===409?"هذا الموقع أو كوده مسجل بالفعل، لم يتم إنشاء مكرر":((out.d&&out.d.message)||out.r.status));
+  if(!out.d||!out.d[0])throw new Error("لم يرجع الموقع الجديد من القاعدة");
+  var newLoc=out.d[0];
+  var o2=await apiR("/rest/v1/item_locations",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify({item_id:it.id,location_id:newLoc.id})});
+  if(!o2.r.ok)throw new Error("أُنشئ الموقع لكن تعذر ربط الصنف به: "+((o2.d&&o2.d.message)||o2.r.status));
+  allLocations.push(newLoc);
+  if(secs.indexOf(row)<0){var o=document.createElement("option");o.value=row;o.textContent=row;$("#section").appendChild(o)}
+  fillLocations();
+  closeManage();show("تم إنشاء الموقع الجديد وربط الصنف به، ومواقعه السابقة باقية",1);$("#q").value=it.item_code;$("#section").value="";fillLocations();$("#location").value="";search();
  }catch(e){show(e.message)}};
 }
 async function moveForm(it){await loadLocations();
