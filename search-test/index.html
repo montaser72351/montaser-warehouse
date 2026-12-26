@@ -35,16 +35,21 @@ if(!out.r.ok){show("خطأ بحث: "+((out.d&&out.d.message)||out.r.status));ret
 var rows=(out.d||[]).map(function(it){it.item_locations=(it.item_locations||[]).filter(function(x){var l=x.locations||{};return (!sec||l.row_name===sec)&&(!locF||(l.stand_name+" — "+l.shelf_name)===locF)});return it}).filter(function(it){return (!sec&&!locF)||it.item_locations.length});if(!rows.length){$("#results").innerHTML='<p class="muted">لا نتائج</p>';show("لا نتائج",1);return}
 renderRows(rows);show("وجدت "+rows.length+" نتيجة",1)}
 var currentRows=[];function renderRows(rows){currentRows=rows;$("#results").innerHTML=rows.map(function(it){var locs=(it.item_locations||[]).map(function(x){var l=x.locations||{};return '<div class="loc">'+esc(l.row_name)+" — "+esc(l.stand_name)+" — "+esc(l.shelf_name)+"</div>"}).join("")||'<div class="loc">بدون موقع</div>';
-return '<div class="item"><div class="code">'+esc(it.item_code)+'</div>'+(it.alternate_code?'<div class="muted">بديل: <span dir="ltr">'+esc(it.alternate_code)+"</span></div>":"")+(it.item_name?'<div>'+esc(it.item_name)+"</div>":"")+(it.barcode?'<div class="muted">باركود: <span dir="ltr">'+esc(it.barcode)+"</span></div>":"")+locs+'<button type="button" data-edit="'+currentRows.indexOf(it)+'">تعديل الصنف</button><button type="button" data-addloc="'+currentRows.indexOf(it)+'">إضافة موقع</button><button type="button" data-move="'+currentRows.indexOf(it)+'">نقل صنف</button></div>'}).join("");bindManage()}
+return '<div class="item"><div class="code">'+esc(it.item_code)+'</div>'+(it.alternate_code?'<div class="muted">بديل: <span dir="ltr">'+esc(it.alternate_code)+"</span></div>":"")+(it.item_name?'<div>'+esc(it.item_name)+"</div>":"")+(it.barcode?'<div class="muted">باركود: <span dir="ltr">'+esc(it.barcode)+"</span></div>":"")+locs+'<button type="button" data-edit="'+currentRows.indexOf(it)+'">تعديل صنف</button><button type="button" data-addloc="'+currentRows.indexOf(it)+'">إضافة موقع</button><button type="button" data-move="'+currentRows.indexOf(it)+'">نقل صنف</button></div>'}).join("");bindManage()}
 
 async function apiR(path,opts){var out=await api(path,opts);if(out.r.status===401&&await refresh())out=await api(path,opts);return out}
 function locLabel(l){return l.row_name+" — "+l.stand_name+" — "+l.shelf_name}
 function locOptions(sel){return '<option value="">اختر الموقع</option>'+allLocations.map(function(l){return '<option value="'+l.id+'"'+(l.id===sel?' selected':'')+'>'+esc(locLabel(l))+'</option>'}).join("")}
-async function dupCheck(code,barcode,excludeId){
- var out=await apiR("/rest/v1/items?select=id,item_code,barcode&or=(item_code.eq."+encodeURIComponent(code)+(barcode?",barcode.eq."+encodeURIComponent(barcode):"")+")");
- if(!out.r.ok)throw new Error((out.d&&out.d.message)||"تعذر فحص التكرار");
- var hit=(out.d||[]).filter(function(x){return x.id!==excludeId})[0];
- if(hit)throw new Error(hit.item_code===code?"الكود موجود أصلًا: "+code:"الباركود مرتبط أصلًا بالصنف "+hit.item_code);
+async function dupCheck(code,barcode,excludeId,alt){
+ var checks=[["item_code",code,"الكود موجود أصلًا: "+code]];
+ if(barcode)checks.push(["barcode",barcode,"الباركود مرتبط أصلًا بصنف آخر"]);
+ if(alt)checks.push(["alternate_code",alt,"الكود البديل موجود أصلًا: "+alt]);
+ for(var i=0;i<checks.length;i++){
+  var out=await apiR("/rest/v1/items?select=id,item_code&"+checks[i][0]+"=eq."+encodeURIComponent(checks[i][1]));
+  if(!out.r.ok)throw new Error((out.d&&out.d.message)||"تعذر فحص التكرار");
+  var hit=(out.d||[]).filter(function(x){return x.id!==excludeId})[0];
+  if(hit)throw new Error(checks[i][0]==="barcode"?checks[i][2]+" ("+hit.item_code+")":checks[i][2]);
+ }
 }
 
 function secLocHtml(){var secs=[...new Set(allLocations.map(function(l){return l.row_name}))];return '<label>القسم</label><select id="mSec"><option value="">كل الأقسام</option>'+secs.map(function(x){return '<option>'+esc(x)+'</option>'}).join("")+'</select><label>الموقع الجديد</label><select id="mLoc">'+locOptions()+'</select>'}
@@ -86,17 +91,23 @@ $("#addItemBtn").onclick=async function(){await loadLocations();
   closeManage();show("تمت إضافة الصنف "+code,1);$("#q").value=code;search();
  }catch(e){show(e.message)}};
 };
-function editForm(it){
- $("#manage").innerHTML='<div class="item"><h3>تعديل الصنف</h3><label>الكود *</label><input id="mCode" class="ltr" value="'+esc(it.item_code)+'"><label>الكود البديل</label><input id="mAlt" class="ltr" value="'+esc(it.alternate_code||"")+'"><label>الاسم</label><input id="mName" value="'+esc(it.item_name||"")+'"><label>الباركود</label><input id="mBarcode" class="ltr" value="'+esc(it.barcode||"")+'"><button id="mSave" type="button">حفظ التعديل</button><button id="mCancel" class="sec" type="button">إلغاء</button></div>';
- $("#mCancel").onclick=closeManage;bindSecLoc();
+async function editForm(it){
+ try{var fresh=await apiR("/rest/v1/items?select=id,item_code,alternate_code,item_name,barcode,item_locations(location_id,locations(id,row_name,stand_name,shelf_name))&id=eq."+encodeURIComponent(it.id));if(fresh.r.ok&&fresh.d&&fresh.d[0])it=fresh.d[0]}catch(e){}
+ var locs=(it.item_locations||[]).map(function(x){return x.locations||{}}).filter(function(l){return l.row_name});
+ var secs=[...new Set(locs.map(function(l){return l.row_name}))];
+ var locText=locs.length?locs.map(function(l){return esc(locLabel(l))}).join("<br>"):"بدون موقع";
+ $("#manage").innerHTML='<div class="item"><h3>تعديل صنف</h3><p class="muted">البيانات الحالية ظاهرة في الخانات. تعديل البيانات لا يغيّر مواقع الصنف.</p><label>اسم الصنف</label><input id="mName" value="'+esc(it.item_name||"")+'"><label>الكود *</label><input id="mCode" class="ltr" value="'+esc(it.item_code)+'"><label>الكود البديل</label><input id="mAlt" class="ltr" value="'+esc(it.alternate_code||"")+'"><label>القسم الحالي</label><input id="mSection" value="'+esc(secs.join("، ")||"بدون قسم")+'" readonly><label>الباركود</label><input id="mBarcode" class="ltr" value="'+esc(it.barcode||"")+'"><label>المواقع الحالية (لن تتغير)</label><div class="loc">'+locText+'</div><button id="mSave" type="button">حفظ التعديل</button><button id="mCancel" class="sec" type="button">إلغاء</button></div>';
+ $("#mCancel").onclick=closeManage;
  $("#mSave").onclick=async function(){try{
-  var code=$("#mCode").value.trim(),barcode=$("#mBarcode").value.trim()||null;
+  var code=$("#mCode").value.trim(),alt=$("#mAlt").value.trim()||null,name=$("#mName").value.trim()||null,barcode=$("#mBarcode").value.trim()||null;
   if(!code){show("اكتب كود الصنف");return}
-  await dupCheck(code,barcode,it.id);
-  if(!confirm("تأكيد تعديل الصنف "+it.item_code+"؟"))return;
-  var out=await apiR("/rest/v1/items?id=eq."+encodeURIComponent(it.id),{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({item_code:code,alternate_code:$("#mAlt").value.trim()||null,item_name:$("#mName").value.trim()||null,barcode:barcode})});
-  if(!out.r.ok)throw new Error(out.r.status===409?"الكود أو الباركود مكرر":((out.d&&out.d.message)||out.r.status));
-  closeManage();show("تم تعديل الصنف "+code,1);$("#q").value=code;search();
+  if(code===it.item_code&&alt===(it.alternate_code||null)&&name===(it.item_name||null)&&barcode===(it.barcode||null)){show("لا توجد تغييرات لحفظها",1);return}
+  await dupCheck(code,barcode,it.id,alt!==(it.alternate_code||null)?alt:null);
+  if(!confirm("تأكيد حفظ تعديل الصنف؟\nالكود: "+it.item_code+" ← "+code+"\nالاسم: "+(it.item_name||"—")+" ← "+(name||"—")+"\nالباركود: "+(it.barcode||"—")+" ← "+(barcode||"—")+"\nالمواقع لن تتغير."))return;
+  var out=await apiR("/rest/v1/items?id=eq."+encodeURIComponent(it.id),{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({item_code:code,alternate_code:alt,item_name:name,barcode:barcode})});
+  if(!out.r.ok)throw new Error(out.r.status===409?"الكود أو الكود البديل أو الباركود مكرر، لم يتم الحفظ":((out.d&&out.d.message)||out.r.status));
+  if(!out.d||!out.d.length)throw new Error("لم يتم حفظ التعديل، حدّث البحث وحاول مرة أخرى");
+  closeManage();show("تم تعديل الصنف "+code+" ومواقعه كما هي",1);$("#q").value=code;$("#section").value="";fillLocations();$("#location").value="";search();
  }catch(e){show(e.message)}};
 }
 async function addLocForm(it){await loadLocations();
