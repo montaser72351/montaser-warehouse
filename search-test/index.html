@@ -29,17 +29,45 @@ function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){retur
 async function search(){var q=$("#q").value.trim(),sec=$("#section").value,locF=$("#location").value;if(!q&&!sec&&!locF){show("اكتب كود أو اسم أو اختر فلتر");return}
 var like="*"+q.replace(/[%_*,()]/g,"")+"*";
 var or="or=(item_code.ilike."+encodeURIComponent(like)+",alternate_code.ilike."+encodeURIComponent(like)+",item_name.ilike."+encodeURIComponent(like)+",barcode.eq."+encodeURIComponent(q)+")";
-var path="/rest/v1/items?select=item_code,alternate_code,item_name,barcode,item_locations(locations(row_name,stand_name,shelf_name))"+(q?"&"+or:"")+"&limit=1000";
+var path="/rest/v1/items?select=id,item_code,alternate_code,item_name,barcode,item_locations(locations(row_name,stand_name,shelf_name))"+(q?"&"+or:"")+"&limit=1000";
 var out=await api(path);if(out.r.status===401&&await refresh())out=await api(path);
 if(!out.r.ok){show("خطأ بحث: "+((out.d&&out.d.message)||out.r.status));return}
 var rows=(out.d||[]).map(function(it){it.item_locations=(it.item_locations||[]).filter(function(x){var l=x.locations||{};return (!sec||l.row_name===sec)&&(!locF||(l.stand_name+" — "+l.shelf_name)===locF)});return it}).filter(function(it){return (!sec&&!locF)||it.item_locations.length});if(!rows.length){$("#results").innerHTML='<p class="muted">لا نتائج</p>';show("لا نتائج",1);return}
-$("#results").innerHTML=rows.map(function(it){var locs=(it.item_locations||[]).map(function(x){var l=x.locations||{};return '<div class="loc">'+esc(l.row_name)+" — "+esc(l.stand_name)+" — "+esc(l.shelf_name)+"</div>"}).join("")||'<div class="loc">بدون موقع</div>';
-return '<div class="item"><div class="code">'+esc(it.item_code)+'</div>'+(it.alternate_code?'<div class="muted">بديل: <span dir="ltr">'+esc(it.alternate_code)+"</span></div>":"")+(it.item_name?'<div>'+esc(it.item_name)+"</div>":"")+locs+"</div>"}).join("");
-show("وجدت "+rows.length+" نتيجة",1)}
+renderRows(rows);show("وجدت "+rows.length+" نتيجة",1)}
+function renderRows(rows){$("#results").innerHTML=rows.map(function(it){var locs=(it.item_locations||[]).map(function(x){var l=x.locations||{};return '<div class="loc">'+esc(l.row_name)+" — "+esc(l.stand_name)+" — "+esc(l.shelf_name)+"</div>"}).join("")||'<div class="loc">بدون موقع</div>';
+return '<div class="item"><div class="code">'+esc(it.item_code)+'</div>'+(it.alternate_code?'<div class="muted">بديل: <span dir="ltr">'+esc(it.alternate_code)+"</span></div>":"")+(it.item_name?'<div>'+esc(it.item_name)+"</div>":"")+(it.barcode?'<div class="muted">باركود: <span dir="ltr">'+esc(it.barcode)+"</span></div>":"")+locs+"</div>"}).join("")}
+var pendingBarcode="";
+async function searchBarcode(code){pendingBarcode=code;var path="/rest/v1/items?select=id,item_code,alternate_code,item_name,barcode,item_locations(locations(row_name,stand_name,shelf_name))&barcode=eq."+encodeURIComponent(code);
+var out=await api(path);if(out.r.status===401&&await refresh())out=await api(path);
+if(!out.r.ok){show("خطأ بحث الباركود: "+((out.d&&out.d.message)||out.r.status));return}
+if(out.d&&out.d.length){renderRows(out.d);show("وجدت الصنف المرتبط بالباركود",1);return}
+$("#results").innerHTML='<div class="item"><div class="loc">هذا الباركود غير مرتبط بأي صنف</div><div class="muted">الباركود: <span dir="ltr">'+esc(code)+'</span></div><label>ابحث عن الصنف لربطه</label><div class="row"><input id="linkQ" placeholder="كود الصنف أو اسمه"><button id="linkSearchBtn" type="button">بحث</button></div><div id="linkResults"></div></div>';
+show("هذا الباركود غير مرتبط بأي صنف");
+$("#linkSearchBtn").onclick=function(){linkSearch().catch(function(e){show("تعذر الاتصال: "+e.message)})};
+$("#linkQ").addEventListener("keydown",function(e){if(e.key==="Enter")$("#linkSearchBtn").click()})}
+async function linkSearch(){var q=$("#linkQ").value.trim();if(!q){show("اكتب كود الصنف أو اسمه");return}
+var like="*"+q.replace(/[%_*,()]/g,"")+"*";
+var path="/rest/v1/items?select=id,item_code,item_name,barcode,item_locations(locations(row_name,stand_name,shelf_name))&or=(item_code.ilike."+encodeURIComponent(like)+",alternate_code.ilike."+encodeURIComponent(like)+",item_name.ilike."+encodeURIComponent(like)+")&limit=20";
+var out=await api(path);if(out.r.status===401&&await refresh())out=await api(path);
+if(!out.r.ok){show("خطأ بحث: "+((out.d&&out.d.message)||out.r.status));return}
+var rows=out.d||[];if(!rows.length){$("#linkResults").innerHTML='<p class="muted">لا نتائج</p>';return}
+$("#linkResults").innerHTML=rows.map(function(it,i){var locs=(it.item_locations||[]).map(function(x){var l=x.locations||{};return esc(l.row_name)+" — "+esc(l.stand_name)+" — "+esc(l.shelf_name)}).join("، ");
+return '<div class="item"><div class="code">'+esc(it.item_code)+'</div>'+(it.item_name?'<div>'+esc(it.item_name)+"</div>":"")+'<div class="loc">'+locs+'</div>'+(it.barcode?'<div class="muted">له باركود مسجل: <span dir="ltr">'+esc(it.barcode)+'</span></div>':'<button type="button" data-link="'+i+'">ربط الباركود بهذا الصنف</button>')+"</div>"}).join("");
+Array.prototype.forEach.call(document.querySelectorAll("[data-link]"),function(b){b.onclick=function(){linkBarcode(rows[+b.getAttribute("data-link")]).catch(function(e){show("تعذر الربط: "+e.message)})}})}
+async function linkBarcode(it){if(!pendingBarcode)return;
+if(!confirm("ربط الباركود "+pendingBarcode+" بالصنف "+it.item_code+"؟"))return;
+// recheck not linked elsewhere
+var chk=await api("/rest/v1/items?select=item_code&barcode=eq."+encodeURIComponent(pendingBarcode));
+if(chk.d&&chk.d.length){show("هذا الباركود مرتبط أصلًا بالصنف "+chk.d[0].item_code);return}
+var out=await api("/rest/v1/items?id=eq."+encodeURIComponent(it.id)+"&barcode=is.null",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({barcode:pendingBarcode})});
+if(out.r.status===401&&await refresh())out=await api("/rest/v1/items?id=eq."+encodeURIComponent(it.id)+"&barcode=is.null",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({barcode:pendingBarcode})});
+if(!out.r.ok){show(out.r.status===409?"هذا الباركود مرتبط بصنف آخر، لم يتم الربط":"خطأ ربط: "+((out.d&&out.d.message)||out.r.status));return}
+if(!out.d||!out.d.length){show("الصنف له باركود مسجل أصلًا، لم يتم الربط");return}
+show("تم ربط الباركود بالصنف "+it.item_code,1);searchBarcode(pendingBarcode)}
 
 var camStream=null,camTimer=null,zxingReader=null,scanning=false;
 function stopCam(){scanning=false;if(camTimer){clearInterval(camTimer);camTimer=null}if(zxingReader){try{zxingReader.reset()}catch(e){}zxingReader=null}if(camStream){camStream.getTracks().forEach(function(t){t.stop()});camStream=null}var v=$("#cam");if(v)v.srcObject=null;$("#camWrap").classList.add("hidden")}
-function onBarcode(code){code=String(code||"").trim();if(!code)return;stopCam();$("#q").value=code;$("#section").value="";fillLocations();$("#location").value="";show("تمت قراءة الباركود: "+code+" — جارٍ البحث",1);search().catch(function(e){show("تعذر الاتصال: "+e.message)})}
+function onBarcode(code){code=String(code||"").trim();if(!code)return;stopCam();$("#q").value=code;$("#section").value="";fillLocations();$("#location").value="";show("تمت قراءة الباركود: "+code+" — جارٍ البحث",1);searchBarcode(code).catch(function(e){show("تعذر الاتصال: "+e.message)})}
 function loadZXing(){return new Promise(function(res,rej){if(window.ZXing)return res();var sc=document.createElement("script");sc.src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js";sc.onload=function(){window.ZXing?res():rej(new Error("zxing"))};sc.onerror=function(){rej(new Error("zxing"))};document.head.appendChild(sc)})}
 async function startCam(){
  if(scanning){stopCam();return}
